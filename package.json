@@ -62,22 +62,30 @@
   },
   "dependencies": {
     "@nuxt/kit": "^4.4.2",
-    "defu": "^6.1.4",
+    "defu": "^6.1.7",
     "h3": "^1.15.11",
-    "lettermint": "^3.0.0"
+    "lettermint": "^3.4.0"
   },
   "devDependencies": {
-    "@nuxt/devtools": "^3.1.1",
-    "@nuxt/eslint-config": "^1.12.1",
-    "@nuxt/module-builder": "^1.0.2",
-    "@nuxt/schema": "^4.4.2",
-    "@nuxt/test-utils": "^4.0.0",
-    "@types/node": "^26.2.0",
-    "eslint": "^10.9.0",
-    "nuxt": "^4.4.2",
-    "semantic-release": "^25.0.3",
+    "@nuxt/devtools": "^4.3.0",
+    "@nuxt/eslint-config": "^1.17.0",
+    "@nuxt/module-builder": "^1.0.4",
+    "@nuxt/schema": "^4.7.1",
+    "@nuxt/test-utils": "^4.5.0",
+    "@types/node": "^26.6.12",
+    "eslint": "^10.16.0",
+    "nuxt": "^4.7.1",
+    "semantic-release": "^25.0.9",
     "typescript": "~5.9.3",
-    "vitest": "^4.0.0",
-    "vue-tsc": "^3.2.1"
+    "vitest": "^5.1.2",
+    "vue-tsc": "^3.4.1"
+  },
+  "overrides": {
+    "@nuxt/module-builder": {
+      "esbuild": "^0.28.2"
+    },
+    "svgo": {
+      "css-what": "^8.1.0"
+    }
   }
 }
