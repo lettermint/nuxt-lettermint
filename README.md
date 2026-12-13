@@ -217,7 +217,7 @@ export default defineEventHandler(async () => {
 | `attachments` | `Array<{ filename, content, contentType?, contentId? }>` | `content` is base64 or a `Buffer`. Set `contentId` to reference the file from the HTML body. |
 | `settings` | `{ trackOpens?, trackClicks?, tls? }` | Per-message overrides. `tls` is `opportunistic` or `enforced`. |
 | `route` | `string` | Send through a specific route instead of the project default. |
-| `idempotencyKey` | `string` | Reuse across retries so the message is only delivered once. |
+| `idempotencyKey` | `string` | Reuse across retries so the message is only delivered once. In `sendEmails()`, each message can carry its own. |
 | `scheduledAt` | `string \| Date` | Deliver at this time instead of immediately. A `Date` or an ISO 8601 string with a timezone, at most 30 days ahead. |
 
 ```typescript
@@ -248,7 +248,9 @@ await api.messages.cancel(message_id)
 
 ### Batch Sending
 
-`sendEmails()` puts every message in a single request. Each one is accepted or rejected on its own, and the results come back in the order you passed them.
+`sendEmails()` puts every message in a single request and returns one result per message, in the order you passed them. The API accepts the messages in order. When one fails, the call throws: the messages before it may already be accepted, and the error's `details.accepted` lists them as `{ index, message_id }`.
+
+Give each message an `idempotencyKey` to make the batch safe to retry. Within 24 hours, a message sent again with the same key and content returns its original result instead of going out twice. So after a failure you can send the whole batch again, with the failed message fixed, and only the rest goes out. A message without a key is sent again. Keys must be unique within the batch. A key reused with different content, or while its message is still being processed, rejects the whole batch with a `LettermintConflictError` (409) and sends nothing.
 
 ```typescript
 // server/api/notify.post.ts
@@ -261,11 +263,13 @@ export default defineEventHandler(async () => {
       to: subscriber.email,
       subject: 'Your weekly digest',
       html: renderDigest(subscriber),
+      idempotencyKey: `digest-${week}-${subscriber.id}`,
     })),
-    { idempotencyKey: `digest-${week}` },
   )
 })
 ```
+
+The second argument still takes an `idempotencyKey` for the request as a whole, `sendEmails(messages, { idempotencyKey })`. To retry a batch that failed part-way, use the keys per message.
 
 ### Team API
 
@@ -344,7 +348,7 @@ Every error the SDK raises extends `LettermintError`. The ones answering an HTTP
 | `LettermintRedirectError` | A redirect. The SDK never follows one, so tokens never go elsewhere. |
 | `LettermintConfigError` | The client is misconfigured, for example an invalid `baseUrl` or `timeout`. |
 
-The module adds `LettermintPayloadError`, thrown before anything goes on the wire when the message cannot be sent as given: bad metadata, tags, attachment content or `scheduledAt`, or an invalid `idempotencyKey`.
+The module adds `LettermintPayloadError`, thrown before anything goes on the wire when the message cannot be sent as given: bad metadata, tags, attachment content or `scheduledAt`, or an invalid `idempotencyKey`, such as one with a line break. In a batch, an empty key and a key two messages share are refused too.
 
 Types come from the package rather than `#imports`, since Nuxt's server auto-imports carry values only:
 
@@ -354,7 +358,7 @@ import type { LettermintEmailOptions, MessageStatus } from 'nuxt-lettermint'
 
 Everything the module defines is exported there, including `LettermintFailure` (the return type of `toLettermintFailure()`), along with the SDK types its options and results use: `MessageStatus`, `TlsPolicy`, `SendEmailResponse` and `SendBatchEmailResponse`. `SendEmailResponse` is a union on `status`: check `status === 'scheduled'` before reading `scheduled_at`. For the rest of the SDK's generated types, add `lettermint` (3.x) to your app's own dependencies.
 
-To answer a request with whatever went wrong, `toLettermintFailure()` turns an SDK error into a status and a message, and returns `null` for anything the SDK did not raise. An error status from the API keeps its status and message, with the response body as `data`. A timeout becomes a 504, an unreachable API or an answer that is not JSON a 502, and input the SDK refused a 400. A misconfigured client becomes a 500 with a generic message, so configuration detail stays on the server:
+To answer a request with whatever went wrong, `toLettermintFailure()` turns an SDK error into a status and a message, and returns `null` for anything the SDK did not raise. An error status from the API keeps its status and message, with the response body as `data`. A 429 or 5xx also carries `retryAfter`, in seconds, when the API sent a `Retry-After` header; `/api/lettermint/send` passes it on as a `Retry-After` header of its own. A timeout becomes a 504, an unreachable API or an answer that is not JSON a 502, and input the SDK refused a 400. A misconfigured client becomes a 500 with a generic message, so configuration detail stays on the server:
 
 ```typescript
 import { sendEmail, toLettermintFailure } from '#imports'
@@ -365,6 +369,10 @@ export default defineEventHandler(async (event) => {
   }
   catch (error) {
     const failure = toLettermintFailure(error)
+
+    if (failure?.retryAfter !== undefined) {
+      setResponseHeader(event, 'Retry-After', failure.retryAfter)
+    }
 
     throw createError({
       statusCode: failure?.statusCode ?? 500,

@@ -5,28 +5,28 @@ import { sendEmails, toLettermintFailure } from '#imports'
 export default defineEventHandler(async () => {
   const from = process.env.PLAYGROUND_FROM_EMAIL || 'demo@lettermint.co'
   const inAnHour = new Date((Math.floor(Date.now() / 1000) + 3600) * 1000)
+  // Each message is keyed on the timestamp the payload carries: a retry within
+  // the same second sends neither message twice, anything later is a new batch.
+  const stamp = inAnHour.toISOString()
 
   try {
-    const results = await sendEmails(
-      [
-        {
-          from,
-          to: 'ok@testing.lettermint.co',
-          subject: 'Batch demo: sent right away',
-          text: 'The first message of the batch goes out immediately.',
-        },
-        {
-          from,
-          to: 'ok@testing.lettermint.co',
-          subject: 'Batch demo: scheduled',
-          text: 'The second message of the batch is scheduled an hour out.',
-          scheduledAt: inAnHour,
-        },
-      ],
-      // Keyed on the same timestamp the payload carries: a retry within the
-      // same second replays identically, anything later is a new request.
-      { idempotencyKey: `playground-batch-${inAnHour.toISOString()}` },
-    )
+    const results = await sendEmails([
+      {
+        from,
+        to: 'ok@testing.lettermint.co',
+        subject: 'Batch demo: sent right away',
+        text: 'The first message of the batch goes out immediately.',
+        idempotencyKey: `playground-batch-now-${stamp}`,
+      },
+      {
+        from,
+        to: 'ok@testing.lettermint.co',
+        subject: 'Batch demo: scheduled',
+        text: 'The second message of the batch is scheduled an hour out.',
+        scheduledAt: inAnHour,
+        idempotencyKey: `playground-batch-scheduled-${stamp}`,
+      },
+    ])
 
     return { success: true, results }
   }
