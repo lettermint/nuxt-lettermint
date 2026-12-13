@@ -12,6 +12,13 @@ updates:
           - nuxt
       dev-dependencies:
         dependency-type: development
+    ignore:
+      # Nuxt 4 runs on h3 1.x.
+      - dependency-name: h3
+        update-types: ['version-update:semver-major']
+      # @nuxt/module-builder requires TypeScript 5.
+      - dependency-name: typescript
+        update-types: ['version-update:semver-major']
 
   - package-ecosystem: github-actions
     directory: /
