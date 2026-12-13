@@ -1,4 +1,4 @@
-import { defineEventHandler, readBody, createError } from 'h3'
+import { defineEventHandler, readBody, createError, setResponseHeader } from 'h3'
 import { sendEmail } from '../../utils/lettermint'
 import { toLettermintFailure, LettermintApiError, LettermintPayloadError } from '../../utils/errors'
 import type { LettermintEmailOptions } from '../../../types'
@@ -58,6 +58,10 @@ export default defineEventHandler(async (event) => {
       // service, a misconfigured client), the detail belongs in the log.
       if (!(error instanceof LettermintApiError)) {
         console.error('[nuxt-lettermint] Sending failed:', error)
+      }
+
+      if (failure.retryAfter !== undefined) {
+        setResponseHeader(event, 'Retry-After', failure.retryAfter)
       }
 
       throw createError({

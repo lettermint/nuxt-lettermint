@@ -34,6 +34,8 @@ export interface LettermintFailure {
   message: string
   /** The parsed API response body when there was one, or detail on what went wrong. */
   data?: unknown
+  /** Seconds to wait before trying again, from the `Retry-After` header of a 429 or 5xx. The SDK turns an HTTP date into seconds from now. */
+  retryAfter?: number
 }
 
 const BAD_GATEWAY = 502
@@ -117,7 +119,8 @@ export function isLettermintError(error: unknown): boolean {
  * for anything the SDK did not raise.
  *
  * - An error status from the API keeps its status, the API's message and the
- *   response body as `data`.
+ *   response body as `data`. A 429 or 5xx also carries `retryAfter`, in
+ *   seconds, when the API sent a `Retry-After` header.
  * - A timeout is a 504; an unreachable API or a response that is not JSON
  *   (a proxy's HTML page, a redirect) is a 502.
  * - Input the SDK refused before sending is a 400.
@@ -137,6 +140,7 @@ export function toLettermintFailure(error: unknown): LettermintFailure | null {
         statusCode: record.status as number,
         message: messageFromBody(record.body) || record.message || 'Failed to send email',
         ...record.body !== undefined && { data: record.body },
+        ...typeof record.retryAfter === 'number' && { retryAfter: record.retryAfter },
       }
     case 'timeout':
       return { statusCode: TIMEOUT_STATUS, message: record.message }

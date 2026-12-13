@@ -1,5 +1,5 @@
 import { Lettermint, LettermintValidationError as SdkValidationError } from 'lettermint'
-import type { EmailBuilder, EmailMessage, SendOptions } from 'lettermint'
+import type { BatchEmailMessage, EmailBuilder, EmailMessage, SendOptions } from 'lettermint'
 import { useRuntimeConfig } from '#imports'
 import { LettermintPayloadError } from './errors'
 import type { LettermintAttachment, LettermintEmailOptions, LettermintTag, SendBatchEmailResponse, SendEmailResponse } from '../../types'
@@ -190,16 +190,52 @@ export async function sendEmail(options: LettermintEmailOptions): Promise<SendEm
   return await refusingBadInput(() => emails.send(payload, sendOptions(options.idempotencyKey)))
 }
 
+// The rule the SDK applies to the Idempotency-Key header. A key in the batch
+// body does not pass that check, so the module applies it.
+const IDEMPOTENCY_KEY = /^[^\r\n\0]+$/
+
+function toBatchKeys(messages: LettermintEmailOptions[]): Array<string | undefined> {
+  const seen = new Map<string, number>()
+
+  return messages.map(({ idempotencyKey: key }, index) => {
+    if (key === null || key === undefined) return undefined
+
+    // An empty key would leave the message without retry protection, unnoticed.
+    if (typeof key !== 'string' || !IDEMPOTENCY_KEY.test(key)) {
+      throw new LettermintPayloadError(`Message ${index}: idempotencyKey must be a non-empty string without line breaks.`)
+    }
+
+    const first = seen.get(key)
+    if (first !== undefined) {
+      throw new LettermintPayloadError(`Messages ${first} and ${index} share the idempotencyKey "${key}". Each message in a batch needs a key of its own.`)
+    }
+
+    seen.set(key, index)
+    return key
+  })
+}
+
+/**
+ * Sends the messages in one request and returns one result per message, in
+ * order. The API accepts them in order: when one fails, the call throws, and
+ * the messages before it may already be accepted (the error's
+ * `details.accepted` lists them).
+ *
+ * A message's `idempotencyKey` makes that message safe to send again: within
+ * 24 hours, the same key and content return the original result instead of a
+ * second email. A batch that failed part-way can be retried as long as every
+ * message has a key; a message without one is sent again.
+ * `options.idempotencyKey` is a separate key for the request as a whole.
+ */
 export async function sendEmails(
-  messages: Array<Omit<LettermintEmailOptions, 'idempotencyKey'> & { idempotencyKey?: never }>,
+  messages: LettermintEmailOptions[],
   options: { idempotencyKey?: string } = {},
 ): Promise<SendBatchEmailResponse> {
-  const keyed = messages.findIndex(message => message.idempotencyKey)
-  if (keyed !== -1) {
-    throw new LettermintPayloadError(`Message ${keyed} carries an idempotencyKey, but the API applies idempotency to the batch as a whole. Pass it as sendEmails(messages, { idempotencyKey }).`)
-  }
-
-  const payloads = messages.map(toPayload)
+  const keys = toBatchKeys(messages)
+  const payloads = messages.map((message, index): BatchEmailMessage => ({
+    ...toPayload(message),
+    ...keys[index] && { idempotency_key: keys[index] },
+  }))
   const { emails } = createClient('apiKey')
 
   return await refusingBadInput(() => emails.sendBatch(payloads, sendOptions(options.idempotencyKey)))

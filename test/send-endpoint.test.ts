@@ -5,6 +5,7 @@ import {
   ConnectionError,
   LettermintConfigError,
   PermissionError,
+  RateLimitError,
   TimeoutError,
   UnexpectedResponseError,
   ValidationError,
@@ -13,11 +14,13 @@ import { LettermintPayloadError } from '../src/runtime/server/utils/errors'
 
 const sendEmail = vi.hoisted(() => vi.fn())
 const body = vi.hoisted(() => ({ value: {} as Record<string, unknown> }))
+const headers = vi.hoisted(() => new Map<string, unknown>())
 
 vi.mock('../src/runtime/server/utils/lettermint', () => ({ sendEmail }))
 vi.mock('h3', () => ({
   defineEventHandler: (handler: unknown) => handler,
   readBody: async () => body.value,
+  setResponseHeader: (_event: unknown, name: string, value: unknown) => headers.set(name, value),
   createError: (options: { statusCode: number, message?: string, data?: unknown }) =>
     Object.assign(new Error(options.message), options),
 }))
@@ -32,6 +35,7 @@ async function post(payload: Record<string, unknown> = message) {
 
 beforeEach(() => {
   sendEmail.mockReset()
+  headers.clear()
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 
@@ -132,5 +136,13 @@ describe('send endpoint error classification', () => {
     sendEmail.mockRejectedValue(new ApiError({ status: 413, message: 'Payload Too Large', body: { message: 'Attachments too large' } }))
 
     await expect(post()).rejects.toMatchObject({ statusCode: 413, message: 'Attachments too large' })
+    expect(headers.has('Retry-After')).toBe(false)
+  })
+
+  it('tells the caller how long to wait when the API is rate limiting', async () => {
+    sendEmail.mockRejectedValue(new RateLimitError({ status: 429, message: 'Too Many Requests', body: { message: 'Slow down' }, retryAfter: 30 }))
+
+    await expect(post()).rejects.toMatchObject({ statusCode: 429, message: 'Slow down' })
+    expect(String(headers.get('Retry-After'))).toBe('30')
   })
 })

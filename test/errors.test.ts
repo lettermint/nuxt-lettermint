@@ -43,7 +43,13 @@ describe('toLettermintFailure', () => {
     const body = { error: { code: 'rate_limited', message: 'Slow down' } }
     const error = new RateLimitError({ status: 429, message: 'Slow down', code: 'rate_limited', body, retryAfter: 3 })
 
-    expect(toLettermintFailure(error)).toEqual({ statusCode: 429, message: 'Slow down', data: body })
+    expect(toLettermintFailure(error)).toEqual({ statusCode: 429, message: 'Slow down', data: body, retryAfter: 3 })
+  })
+
+  it('keeps the wait a server error asks for', () => {
+    const error = new ServerError({ status: 503, message: 'Service Unavailable', body: {}, retryAfter: 0 })
+
+    expect(toLettermintFailure(error)).toMatchObject({ statusCode: 503, retryAfter: 0 })
   })
 
   it('falls back to the error message when the body carries none', () => {

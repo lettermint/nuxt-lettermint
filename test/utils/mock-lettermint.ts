@@ -16,6 +16,7 @@ export interface MockResponse {
   /** The JSON to answer with, or a function of the request it answers. */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   body: any | ((request: MockRequest) => any)
+  headers?: Record<string, string>
   delayMs?: number
 }
 
@@ -71,7 +72,7 @@ export async function startMockLettermint(): Promise<MockLettermint> {
       const body = typeof response.body === 'function' ? response.body(request) : response.body
 
       setTimeout(() => {
-        res.writeHead(response.status, { 'Content-Type': 'application/json' })
+        res.writeHead(response.status, { 'Content-Type': 'application/json', ...response.headers })
         res.end(JSON.stringify(body))
       }, response.delayMs || 0)
     })

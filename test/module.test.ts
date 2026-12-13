@@ -35,7 +35,7 @@ describe('/api/lettermint/send', async () => {
       body: JSON.stringify(body),
     })
 
-    return { status: response.status, body: await response.json() }
+    return { status: response.status, retryAfter: response.headers.get('retry-after'), body: await response.json() }
   }
 
   it('sends the message and returns the message id', async () => {
@@ -144,6 +144,35 @@ describe('/api/lettermint/send', async () => {
     const response = await post(message)
 
     expect(response.status).toBe(503)
+    expect(response.retryAfter).toBeNull()
+  })
+
+  it('passes the wait the API asks for on to the caller', async () => {
+    lettermint.respondOnceWith({ status: 429, body: { message: 'Too many requests' }, headers: { 'Retry-After': '30' } })
+
+    const response = await post(message)
+
+    expect(response.status).toBe(429)
+    expect(response.body.message).toBe('Too many requests')
+    expect(response.retryAfter).toBe('30')
+  })
+
+  it('passes the wait on for a server error too', async () => {
+    lettermint.respondOnceWith({ status: 503, body: {}, headers: { 'Retry-After': '120' } })
+
+    const response = await post(message)
+
+    expect(response.status).toBe(503)
+    expect(response.retryAfter).toBe('120')
+  })
+
+  it('passes a wait of zero on, also when the API sent a date that has passed', async () => {
+    lettermint.respondOnceWith({ status: 429, body: {}, headers: { 'Retry-After': 'Wed, 21 Oct 2015 07:28:00 GMT' } })
+
+    const response = await post(message)
+
+    expect(response.status).toBe(429)
+    expect(response.retryAfter).toBe('0')
   })
 
   it('answers 504 when the API does not respond in time', async () => {

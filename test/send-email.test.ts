@@ -51,7 +51,7 @@ async function send(options: SendEmailOptions) {
   return sendEmail(options)
 }
 
-async function sendMany(messages: Array<Omit<SendEmailOptions, 'idempotencyKey'> & { idempotencyKey?: never }>, options?: { idempotencyKey?: string }) {
+async function sendMany(messages: SendEmailOptions[], options?: { idempotencyKey?: string }) {
   const { sendEmails } = await import('../src/runtime/server/utils/lettermint')
   return sendEmails(messages, options)
 }
@@ -428,9 +428,35 @@ describe('sendEmails', () => {
     expect(requests).toHaveLength(0)
   })
 
-  it('refuses a per-message idempotency key instead of dropping it', async () => {
-    await expect(sendMany([base, { ...base, idempotencyKey: 'order-42' } as typeof base]))
-      .rejects.toThrow('Message 1 carries an idempotencyKey, but the API applies idempotency to the batch as a whole.')
+  it('sends the idempotency key of each message with that message', async () => {
+    await sendMany([{ ...base, idempotencyKey: 'order-1' }, base, { ...base, idempotencyKey: 'order-3' }])
+
+    expect(requests[0]!.body.map((message: { idempotency_key?: string }) => message.idempotency_key)).toEqual(['order-1', undefined, 'order-3'])
+    expect(requests[0]!.body[0]).not.toHaveProperty('idempotencyKey')
+    expect(requests[0]!.headers['Idempotency-Key']).toBeUndefined()
+  })
+
+  it('keeps the key of the batch apart from the keys of its messages', async () => {
+    await sendMany([{ ...base, idempotencyKey: 'order-1' }], { idempotencyKey: 'batch-1' })
+
+    expect(requests[0]!.headers['Idempotency-Key']).toBe('batch-1')
+    expect(requests[0]!.body[0].idempotency_key).toBe('order-1')
+  })
+
+  it.each([
+    ['an empty key', ''],
+    ['a key with a line break', 'order\n1'],
+    ['a key that is not a string', 42],
+  ])('refuses %s instead of sending the message unprotected', async (_, key) => {
+    await expect(sendMany([base, { ...base, idempotencyKey: key as string }]))
+      .rejects.toThrow('Message 1: idempotencyKey must be a non-empty string without line breaks.')
+
+    expect(requests).toHaveLength(0)
+  })
+
+  it('refuses a key two messages share, naming both', async () => {
+    await expect(sendMany([{ ...base, idempotencyKey: 'order-1' }, base, { ...base, idempotencyKey: 'order-1' }]))
+      .rejects.toThrow('Messages 0 and 2 share the idempotencyKey "order-1".')
 
     expect(requests).toHaveLength(0)
   })
